@@ -1,0 +1,8 @@
+**
+!**.c
+!**.h
+!**.glsl
+!external
+!external/glfw
+!.gitignore
+!LICENSE
