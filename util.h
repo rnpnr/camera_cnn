@@ -254,6 +254,7 @@ typedef struct {
 	u32                 image_count;
 	u32                 framebuffer_index;
 	u32                 current_frame_index;
+	b32                 framebuffer_resize;
 } VulkanSwapChain;
 
 typedef enum {

@@ -18,7 +18,6 @@
 
 typedef uint32_t VkBool32;
 typedef uint32_t VkFlags;
-typedef uint32_t VkResult;
 typedef uint32_t VkSampleMask;
 typedef uint64_t VkDeviceSize;
 typedef void *   VkCommandBuffer;
@@ -40,6 +39,13 @@ typedef void *   VkSemaphore;
 typedef void *   VkShaderModule;
 typedef void *   VkSurfaceKHR;
 typedef void *   VkSwapchainKHR;
+
+typedef enum {
+	VK_SUCCESS               = 0,
+	VK_SUBOPTIMAL_KHR        = 1000001003,
+	VK_ERROR_OUT_OF_DATE_KHR = -1000001004,
+	VK_RESULT_MAX_ENUM       = 0x7FFFFFFF
+} VkResult;
 
 typedef enum {
 	VK_STRUCTURE_TYPE_APPLICATION_INFO                          = 0,
@@ -1969,10 +1975,16 @@ VkResult vkQueueSubmit(VkQueue             queue,
                        const VkSubmitInfo *pSubmits,
                        VkFence             fence);
 
+VkResult vkDeviceWaitIdle(VkDevice device);
+
 VkResult vkCreateSwapchainKHR(VkDevice                        device,
                               const VkSwapchainCreateInfoKHR *pCreateInfo,
                               const VkAllocationCallbacks    *pAllocator,
                               VkSwapchainKHR                 *pSwapchain);
+
+void vkDestroySwapchainKHR(VkDevice                     device,
+                           VkSwapchainKHR               swapchain,
+                           const VkAllocationCallbacks *pAllocator);
 
 VkResult vkGetSwapchainImagesKHR(VkDevice        device,
                                  VkSwapchainKHR  swapchain,

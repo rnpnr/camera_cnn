@@ -55,6 +55,14 @@ key_callback(GLFWwindow *window, s32 key, s32 scancode, s32 action, s32 modifier
 		ctx->should_exit = 1;
 }
 
+function void
+fb_callback(GLFWwindow *w, s32 width, s32 height)
+{
+	ViewerContext *v = glfwGetWindowUserPointer(w);
+	v->vulkan.swap_chain.framebuffer_resize = 1;
+	v->window_size = (sv2){{width, height}};
+}
+
 function u32
 vulkan_shader_kind_to_glslang_shader_kind(u32 kind)
 {
@@ -511,6 +519,19 @@ find_best_graphics_device(VulkanContext *vctx, Arena arena)
 	return result;
 }
 
+function VkExtent2D
+swap_chain_extent_for_window(GLFWwindow *w, VkSurfaceCapabilitiesKHR *si)
+{
+	VkExtent2D result = si->currentExtent;
+	if (result.width == U32_MAX)
+		glfwGetFramebufferSize(w, (s32 *)&result.width, (s32 *)&result.height);
+
+	result.width  = CLAMP(result.width,  si->minImageExtent.width,  si->maxImageExtent.width);
+	result.height = CLAMP(result.height, si->minImageExtent.height, si->maxImageExtent.height);
+
+	return result;
+}
+
 function void
 swap_chain_from_existing(VulkanSwapChain *sc, VkDevice device, VkRenderPass render_pass, VkExtent2D extent,
                          VkSurfaceTransformFlagBitsKHR transform, u32 requested_images, Arena *arena)
@@ -545,7 +566,9 @@ swap_chain_from_existing(VulkanSwapChain *sc, VkDevice device, VkRenderPass rend
 	VkSwapchainKHR swap_chain;
 	/* TODO(rnp): custom allocator? */
 	vkCreateSwapchainKHR(device, &create_info, 0, &swap_chain);
-	/* TODO(rnp): does the old one have to be destroyed here? */
+
+	vkDeviceWaitIdle(device);
+	vkDestroySwapchainKHR(device, sc->swap_chain, 0);
 	sc->swap_chain = swap_chain;
 
 	u32 image_count;
@@ -615,7 +638,6 @@ init_viewer(ViewerContext *ctx)
 	if (!glfwInit()) os_fatal(str8("failed to start glfw\n"));
 
 	glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
-	glfwWindowHint(GLFW_RESIZABLE,  GLFW_FALSE);
 
 	ctx->window = glfwCreateWindow(ctx->window_size.w, ctx->window_size.h, "Camera CNN", 0, 0);
 	if (!ctx->window) os_fatal(str8("failed to open window\n"));
@@ -740,20 +762,7 @@ init_viewer(ViewerContext *ctx)
 
 		vkCreateRenderPass(v->device, &render_pass_info, 0, &rp->render.render_pass);
 
-		VkExtent2D extent = surface_info.capabilities.currentExtent;
-		if (extent.width == U32_MAX) {
-			s32 width, height;
-			glfwGetFramebufferSize(ctx->window, &width, &height);
-			extent.width  = (u32)width;
-			extent.height = (u32)height;
-		}
-
-		extent.width  = CLAMP(extent.width,
-		                      surface_info.capabilities.minImageExtent.width,
-		                      surface_info.capabilities.maxImageExtent.width);
-		extent.height = CLAMP(extent.height,
-		                      surface_info.capabilities.minImageExtent.height,
-		                      surface_info.capabilities.maxImageExtent.height);
+		VkExtent2D extent = swap_chain_extent_for_window(ctx->window, &surface_info.capabilities);
 
 		sc->queue_index     = 0;
 		sc->exclusive_queue = 1;
@@ -839,10 +848,10 @@ init_viewer(ViewerContext *ctx)
 
 	glfwSetWindowUserPointer(ctx->window, ctx);
 	glfwSetKeyCallback(ctx->window, key_callback);
+	glfwSetFramebufferSizeCallback(ctx->window, fb_callback);
 
 	#if 0
 	glfwSetScrollCallback(ctx->window, scroll_callback);
-	glfwSetFramebufferSizeCallback(ctx->window, fb_callback);
 	#endif
 }
 
@@ -897,7 +906,7 @@ begin_frame(VulkanContext *v)
 }
 
 function void
-end_frame(VulkanContext *v)
+end_frame(VulkanContext *v, GLFWwindow *window, Arena arena)
 {
 	VulkanSwapChain *sc = &v->swap_chain;
 	VulkanPipeline  *rp = &v->render_pipeline;
@@ -927,7 +936,17 @@ end_frame(VulkanContext *v)
 	vkCmdEndRenderPass(rp->render.command_buffers[index]);
 	vkEndCommandBuffer(rp->render.command_buffers[index]);
 	vkQueueSubmit(v->queue, 1, &submit_info, rp->render.command_buffer_fences[index]);
-	vkQueuePresentKHR(v->queue, &present_info);
+	VkResult pres = vkQueuePresentKHR(v->queue, &present_info);
+	if (pres == VK_ERROR_OUT_OF_DATE_KHR || pres == VK_SUBOPTIMAL_KHR || sc->framebuffer_resize) {
+		sc->framebuffer_resize = 0;
+		struct VulkanSurfaceInfo surface_info;
+		fill_vulkan_surface_info(v->physical_device, sc->surface, &surface_info, &arena);
+		/* TODO(rnp): handle surface format change */
+
+		VkExtent2D extent = swap_chain_extent_for_window(window, &surface_info.capabilities);
+		swap_chain_from_existing(&v->swap_chain, v->device, rp->render.render_pass, extent,
+		                         surface_info.capabilities.currentTransform, sc->image_count, &arena);
+	}
 
 	sc->current_frame_index = (sc->current_frame_index + 1) % MAX_RENDER_FRAMES_IN_FLIGHT;
 }
@@ -941,5 +960,5 @@ viewer_frame_step(ViewerContext *ctx, f32 dt)
 	VulkanPipeline *rp = &ctx->vulkan.render_pipeline;
 	begin_frame(&ctx->vulkan);
 	vkCmdDraw(rp->render.command_buffers[ctx->vulkan.swap_chain.current_frame_index], 3, 1, 0, 0);
-	end_frame(&ctx->vulkan);
+	end_frame(&ctx->vulkan, ctx->window, ctx->arena);
 }
